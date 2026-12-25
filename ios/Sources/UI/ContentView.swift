@@ -19,7 +19,7 @@ struct ContentView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 16) {
+            VStack(spacing: 14) {
                 statusCapsule
 
                 if !settings.hasApiKey {
@@ -32,7 +32,11 @@ struct ContentView: View {
 
                 transcriptCard
 
-                Spacer(minLength: 8)
+                if !coordinator.recentHistory.isEmpty {
+                    recentHistoryCard
+                }
+
+                Spacer(minLength: 6)
 
                 controlsDock
             }
@@ -69,20 +73,34 @@ struct ContentView: View {
                     diagnostics: diagnostics
                 )
             }
+            .onReceive(NotificationCenter.default.publisher(for: .akeyboardStartHandsFree)) { _ in
+                coordinator.consumePendingHandsFreeTrigger()
+            }
             .onChange(of: coordinator.shouldKeepScreenAwake) { updateIdleTimer() }
+            .onChange(of: ble.isSubscribed) {
+                if ble.isSubscribed {
+                    coordinator.warmUpIfReady()
+                }
+            }
             .onChange(of: scenePhase) {
                 audio.refreshPermissionStatus()
                 updateIdleTimer()
-                if scenePhase != .active {
+                if scenePhase == .active {
+                    coordinator.warmUpIfReady()
+                    coordinator.consumePendingHandsFreeTrigger()
+                } else {
                     coordinator.abortActiveDictation(reason: "App 進入背景，已停止錄音")
                 }
             }
             .onAppear {
                 audio.refreshPermissionStatus()
                 updateIdleTimer()
+                coordinator.warmUpIfReady()
+                coordinator.consumePendingHandsFreeTrigger()
             }
             .sensoryFeedback(.impact(weight: .light), trigger: keyHapticCount)
-            .sensoryFeedback(.impact(weight: .medium), trigger: coordinator.isHoldingMic)
+            .sensoryFeedback(.impact(weight: .medium), trigger: coordinator.isListeningActive)
+            .sensoryFeedback(.success, trigger: coordinator.completionHapticCount)
         }
     }
 
@@ -184,7 +202,7 @@ struct ContentView: View {
     private var transcriptCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(coordinator.isHoldingMic ? "聆聽中（放開後送出定稿）" : "轉寫預覽")
+                Text(headerTitle)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -213,7 +231,7 @@ struct ContentView: View {
                     }
 
                     if coordinator.interimText.isEmpty && coordinator.finalText.isEmpty {
-                        Text("按住下方按鈕開始說話。\n暫存字幕僅顯示於手機，定稿後自動經 BLE 輸入至 Windows 游標。")
+                        Text("按住下方按鈕說話，或按 iPhone 側邊動作按鈕啟動免觸碰輸入。\n暫存字幕僅顯示於手機，定稿後自動經 BLE 輸入至 Windows 游標。")
                             .font(.subheadline)
                             .foregroundStyle(.tertiary)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -221,7 +239,7 @@ struct ContentView: View {
                     }
                 }
             }
-            .frame(minHeight: 160, maxHeight: .infinity)
+            .frame(minHeight: 130, maxHeight: .infinity)
 
             if let failed = ble.lastFailedCommand {
                 HStack {
@@ -245,8 +263,55 @@ struct ContentView: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
     }
 
+    private var headerTitle: String {
+        if coordinator.isHandsFreeActive {
+            return "免觸碰聆聽中（停頓自動送出）"
+        }
+        if coordinator.isHoldingMic {
+            return "聆聽中（放開後送出定稿）"
+        }
+        return "轉寫預覽"
+    }
+
+    private var recentHistoryCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("最近 3 筆（記憶體）")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+            ForEach(coordinator.recentHistory) { item in
+                HStack(spacing: 8) {
+                    Text(item.text)
+                        .font(.caption)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button {
+                        UIPasteboard.general.string = item.text
+                        keyHapticCount += 1
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                            .font(.caption)
+                    }
+                    .accessibilityLabel("複製")
+                    Button {
+                        coordinator.resendHistoryItem(item)
+                        keyHapticCount += 1
+                    } label: {
+                        Image(systemName: "paperplane")
+                            .font(.caption)
+                    }
+                    .disabled(!ble.isSubscribed || ble.isSending)
+                    .accessibilityLabel("重送")
+                }
+                .padding(.vertical, 2)
+            }
+        }
+        .padding(12)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+    }
+
     private var controlsDock: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 12) {
             HStack(spacing: 12) {
                 Button {
                     keyHapticCount += 1
@@ -273,16 +338,16 @@ struct ContentView: View {
                 .disabled(!ble.isSubscribed || ble.isSending)
             }
 
-            if coordinator.isHoldingMic {
+            if coordinator.isListeningActive {
                 ProgressView(value: Double(audio.micLevel))
                     .tint(.accentColor)
                     .padding(.horizontal, 12)
             }
 
             VStack(spacing: 6) {
-                Image(systemName: coordinator.isHoldingMic ? "waveform" : "mic.fill")
+                Image(systemName: coordinator.isListeningActive ? "waveform" : "mic.fill")
                     .font(.system(size: 32, weight: .semibold))
-                    .symbolEffect(.pulse, isActive: coordinator.isHoldingMic)
+                    .symbolEffect(.pulse, isActive: coordinator.isListeningActive)
                 Text(micButtonLabel)
                     .font(.headline)
             }
@@ -290,17 +355,21 @@ struct ContentView: View {
             .frame(maxWidth: .infinity)
             .frame(height: 88)
             .background(micButtonColor, in: RoundedRectangle(cornerRadius: 28))
-            .scaleEffect(coordinator.isHoldingMic ? 0.98 : 1.0)
-            .animation(.easeInOut(duration: 0.12), value: coordinator.isHoldingMic)
+            .scaleEffect(coordinator.isListeningActive ? 0.98 : 1.0)
+            .animation(.easeInOut(duration: 0.12), value: coordinator.isListeningActive)
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { _ in
-                        if !coordinator.isHoldingMic {
+                        if !coordinator.isListeningActive {
                             coordinator.beginHoldToSpeak()
                         }
                     }
                     .onEnded { _ in
-                        coordinator.endHoldToSpeak()
+                        if coordinator.isHandsFreeActive {
+                            coordinator.endActiveDictation()
+                        } else {
+                            coordinator.endHoldToSpeak()
+                        }
                     }
             )
             .accessibilityLabel(micButtonLabel)
@@ -309,6 +378,9 @@ struct ContentView: View {
     }
 
     private var micButtonLabel: String {
+        if coordinator.isHandsFreeActive {
+            return live.state == .connecting ? "連線 Gemini Live..." : "免觸碰聆聽中（點擊結束）"
+        }
         if coordinator.isHoldingMic {
             return live.state == .connecting ? "連線 Gemini Live..." : "聆聽中，放開送出"
         }
@@ -317,7 +389,7 @@ struct ContentView: View {
 
     private var micButtonColor: Color {
         if !settings.hasApiKey { return .gray }
-        if coordinator.isHoldingMic {
+        if coordinator.isListeningActive {
             return live.state == .connecting ? .orange : .red
         }
         return .accentColor

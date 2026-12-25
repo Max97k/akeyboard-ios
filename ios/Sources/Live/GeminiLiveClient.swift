@@ -46,13 +46,51 @@ public final class GeminiLiveClient: ObservableObject {
 
     private var setupContinuation: CheckedContinuation<Bool, Never>?
     private var finalizeContinuation: CheckedContinuation<Void, Never>?
+    private var finalizeDebounceTask: Task<Void, Never>?
     private var isSetupComplete = false
+    private var isFinalizing = false
+    private var receivedFinalInCurrentUtterance = false
+    private static let finalizeDebounceMs = 250
 
     public init(diagnostics: DiagnosticsStore) {
         self.diagnostics = diagnostics
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 15
         self.session = URLSession(configuration: config)
+    }
+
+    public func warmUp(
+        apiKey: String,
+        modelId: String,
+        languageCodes: [String],
+        mode: TranscriptionMode,
+        authMode: GeminiAuthMode
+    ) async {
+        guard state != .connecting && state != .streaming else { return }
+        let canReuse = (webSocketTask != nil)
+            && isSetupComplete
+            && activeApiKey == apiKey
+            && activeModelId == modelId
+            && activeLanguages == languageCodes
+            && activeMode == mode
+            && activeAuthMode == authMode
+        if canReuse {
+            scheduleIdleTTL()
+            return
+        }
+        disconnect()
+        let ok = await connectAndSetup(
+            apiKey: apiKey,
+            modelId: modelId,
+            languageCodes: languageCodes,
+            mode: mode,
+            authMode: authMode
+        )
+        if ok {
+            state = .idle
+            scheduleIdleTTL()
+            diagnostics.log(.live, "pre-warm ready")
+        }
     }
 
     public func startUtterance(
@@ -88,6 +126,10 @@ public final class GeminiLiveClient: ObservableObject {
         }
 
         guard let ws = webSocketTask else { return false }
+        receivedFinalInCurrentUtterance = false
+        isFinalizing = false
+        finalizeDebounceTask?.cancel()
+        finalizeDebounceTask = nil
         state = .streaming
         sendTextFrame(GeminiLiveProtocol.activityStartJSON, on: ws)
         diagnostics.log(.live, "activityStart sent")
@@ -110,11 +152,15 @@ public final class GeminiLiveClient: ObservableObject {
             state = .idle
             return
         }
+        isFinalizing = true
         sendTextFrame(GeminiLiveProtocol.activityEndJSON, on: ws)
-        diagnostics.log(.live, "activityEnd sent, waiting up to \(Int(GeminiLiveProtocol.finalizeWaitSeconds))s")
+        diagnostics.log(.live, "activityEnd sent (debounce \(Self.finalizeDebounceMs)ms, max \(Int(GeminiLiveProtocol.finalizeWaitSeconds))s)")
 
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             finalizeContinuation = cont
+            if receivedFinalInCurrentUtterance {
+                scheduleFinalizeDebounce()
+            }
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(GeminiLiveProtocol.finalizeWaitSeconds))
                 self?.resolveFinalizeIfPending()
@@ -332,7 +378,11 @@ public final class GeminiLiveClient: ObservableObject {
         case .interim(let value):
             onInterim?(value)
         case .finalText(let value):
+            receivedFinalInCurrentUtterance = true
             onFinal?(value)
+            if isFinalizing {
+                scheduleFinalizeDebounce()
+            }
         case .turnComplete:
             onTurnComplete?()
             resolveFinalizeIfPending()
@@ -390,7 +440,19 @@ public final class GeminiLiveClient: ObservableObject {
         }
     }
 
+    private func scheduleFinalizeDebounce() {
+        finalizeDebounceTask?.cancel()
+        finalizeDebounceTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(Self.finalizeDebounceMs))
+            guard let self, !Task.isCancelled else { return }
+            self.resolveFinalizeIfPending()
+        }
+    }
+
     private func resolveFinalizeIfPending() {
+        finalizeDebounceTask?.cancel()
+        finalizeDebounceTask = nil
+        isFinalizing = false
         if let cont = finalizeContinuation {
             finalizeContinuation = nil
             cont.resume()
