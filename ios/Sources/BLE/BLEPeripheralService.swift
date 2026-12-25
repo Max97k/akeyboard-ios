@@ -295,8 +295,10 @@ extension BLEPeripheralService: CBPeripheralManagerDelegate {
     }
 
     nonisolated func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveWrite requests: [CBATTRequest]) {
+        // CoreBluetooth delivers delegate callbacks on queue: .main.
+        nonisolated(unsafe) let safeRequests = requests
         MainActor.assumeIsolated {
-            for request in requests {
+            for request in safeRequests {
                 guard let active = activeCentral, request.central.identifier == active.identifier else {
                     peripheral.respond(to: request, withResult: .insufficientAuthorization)
                     diagnostics.log(.ble, "rejected write from non-active central")
