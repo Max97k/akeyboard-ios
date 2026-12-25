@@ -19,8 +19,8 @@ struct ContentView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 14) {
-                statusCapsule
+            VStack(spacing: 12) {
+                statusCard
 
                 if !settings.hasApiKey {
                     missingKeyBanner
@@ -36,11 +36,9 @@ struct ContentView: View {
                     recentHistoryCard
                 }
 
-                Spacer(minLength: 6)
-
                 controlsDock
             }
-            .padding()
+            .padding(16)
             .navigationTitle("AKeyboard")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -49,6 +47,7 @@ struct ContentView: View {
                         showSettings = true
                     } label: {
                         Image(systemName: "gearshape")
+                            .frame(minWidth: 44, minHeight: 44)
                     }
                     .accessibilityLabel("設定")
                 }
@@ -57,6 +56,7 @@ struct ContentView: View {
                         showDiagnostics = true
                     } label: {
                         Image(systemName: "stethoscope")
+                            .frame(minWidth: 44, minHeight: 44)
                     }
                     .accessibilityLabel("診斷")
                 }
@@ -104,42 +104,70 @@ struct ContentView: View {
         }
     }
 
-    private var statusCapsule: some View {
+    private var statusCard: some View {
         Button {
             showDiagnostics = true
         } label: {
-            HStack(spacing: 12) {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(ble.isSubscribed ? Color.green : Color.orange)
-                        .frame(width: 8, height: 8)
-                    Text(ble.isSubscribed ? "PC 已連線" : "等待 PC")
-                        .font(.caption.weight(.medium))
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    pcStatusItem
+                    Divider()
+                        .frame(height: 28)
+                    googleStatusItem
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
                 }
 
-                Divider()
-                    .frame(height: 14)
-
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(liveDotColor)
-                        .frame(width: 8, height: 8)
-                    Text("Live: \(live.state.label)")
-                        .font(.caption.weight(.medium))
-                        .lineLimit(1)
+                VStack(alignment: .leading, spacing: 8) {
+                    pcStatusItem
+                    Divider()
+                    googleStatusItem
                 }
-
-                Spacer()
-
-                Image(systemName: "chevron.right")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(.regularMaterial, in: Capsule())
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("點擊開啟診斷資訊")
+    }
+
+    private var pcStatusItem: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(ble.isSubscribed ? Color.green : Color.orange)
+                .frame(width: 10, height: 10)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Windows 電腦")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Text(ble.isSubscribed ? "已連線" : "等待連線")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+            }
+            Spacer(minLength: 4)
+        }
+    }
+
+    private var googleStatusItem: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(liveDotColor)
+                .frame(width: 10, height: 10)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Google 語音")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Text(live.state.label)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+        }
     }
 
     private var liveDotColor: Color {
@@ -152,24 +180,25 @@ struct ContentView: View {
     }
 
     private var missingKeyBanner: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             Image(systemName: "key.fill")
                 .foregroundStyle(.orange)
-            Text("尚未設定 Gemini API Key")
+            Text("尚未設定 Google API Key")
                 .font(.subheadline)
             Spacer()
             Button("前往設定") {
                 showSettings = true
             }
             .buttonStyle(.borderedProminent)
-            .controlSize(.small)
+            .frame(minHeight: 44)
         }
-        .padding(12)
-        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
     }
 
     private var micDeniedBanner: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             Image(systemName: "mic.slash.fill")
                 .foregroundStyle(.red)
             Text("麥克風權限已關閉")
@@ -181,14 +210,15 @@ struct ContentView: View {
                 }
             }
             .buttonStyle(.borderedProminent)
-            .controlSize(.small)
+            .frame(minHeight: 44)
         }
-        .padding(12)
-        .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
     }
 
     private func errorBanner(_ message: String) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(.red)
             Text(message)
@@ -196,19 +226,22 @@ struct ContentView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(12)
-        .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+        .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 16))
     }
 
     private var transcriptCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(headerTitle)
-                    .font(.caption.weight(.semibold))
+                    .font(.footnote.weight(.semibold))
                     .foregroundStyle(.secondary)
-                Spacer()
+                    .lineLimit(1)
+                Spacer(minLength: 4)
                 Text(ble.lastStatus)
-                    .font(.caption2)
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
 
             Divider()
@@ -231,21 +264,21 @@ struct ContentView: View {
                     }
 
                     if coordinator.interimText.isEmpty && coordinator.finalText.isEmpty {
-                        Text("按住下方按鈕說話，或按 iPhone 側邊動作按鈕啟動免觸碰輸入。\n暫存字幕僅顯示於手機，定稿後自動經 BLE 輸入至 Windows 游標。")
+                        Text("點一下「開始錄音」，說完再點「停止並送出」。\n也可綁定側邊動作按鈕啟動免觸碰輸入。")
                             .font(.subheadline)
                             .foregroundStyle(.tertiary)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.top, 12)
+                            .padding(.top, 8)
                     }
                 }
             }
-            .frame(minHeight: 130, maxHeight: .infinity)
+            .frame(minHeight: 110, maxHeight: .infinity)
 
             if let failed = ble.lastFailedCommand {
-                HStack {
+                HStack(spacing: 8) {
                     if let err = ble.lastErrorCode {
                         Text("錯誤：\(err)")
-                            .font(.caption)
+                            .font(.footnote)
                             .foregroundStyle(.red)
                     }
                     Spacer()
@@ -254,60 +287,68 @@ struct ContentView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(.orange)
-                    .controlSize(.small)
+                    .frame(minHeight: 44)
                     .disabled(!ble.isSubscribed || ble.isSending)
                 }
             }
         }
         .padding(16)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
     }
 
     private var headerTitle: String {
         if coordinator.isHandsFreeActive {
-            return "免觸碰聆聽中（停頓自動送出）"
+            return "免觸碰聆聽中"
         }
-        if coordinator.isHoldingMic {
-            return "聆聽中（放開後送出定稿）"
+        if coordinator.isManualListening {
+            return live.state == .connecting ? "連線中" : "錄音中"
         }
         return "轉寫預覽"
     }
 
     private var recentHistoryCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 4) {
             Text("最近 3 筆（記憶體）")
-                .font(.caption2.weight(.semibold))
+                .font(.footnote.weight(.semibold))
                 .foregroundStyle(.secondary)
+                .padding(.bottom, 2)
+
             ForEach(coordinator.recentHistory) { item in
-                HStack(spacing: 8) {
+                HStack(spacing: 4) {
                     Text(item.text)
-                        .font(.caption)
+                        .font(.subheadline)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .frame(maxWidth: .infinity, alignment: .leading)
+
                     Button {
                         UIPasteboard.general.string = item.text
                         keyHapticCount += 1
                     } label: {
                         Image(systemName: "doc.on.doc")
-                            .font(.caption)
+                            .font(.body)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .accessibilityLabel("複製")
+
                     Button {
                         coordinator.resendHistoryItem(item)
                         keyHapticCount += 1
                     } label: {
                         Image(systemName: "paperplane")
-                            .font(.caption)
+                            .font(.body)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .disabled(!ble.isSubscribed || ble.isSending)
                     .accessibilityLabel("重送")
                 }
-                .padding(.vertical, 2)
             }
         }
-        .padding(12)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
     }
 
     private var controlsDock: some View {
@@ -317,74 +358,78 @@ struct ContentView: View {
                     keyHapticCount += 1
                     ble.send(.key(.backspace))
                 } label: {
-                    Label("Backspace", systemImage: "delete.left")
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
+                    Label("刪除", systemImage: "delete.left")
+                        .font(.body.weight(.medium))
+                        .frame(maxWidth: .infinity, minHeight: 48)
                 }
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.capsule)
                 .disabled(!ble.isSubscribed || ble.isSending)
+                .accessibilityLabel("刪除")
 
                 Button {
                     keyHapticCount += 1
                     ble.send(.key(.enter))
                 } label: {
-                    Label("Enter", systemImage: "return")
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
+                    Label("換行", systemImage: "return")
+                        .font(.body.weight(.medium))
+                        .frame(maxWidth: .infinity, minHeight: 48)
                 }
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.capsule)
                 .disabled(!ble.isSubscribed || ble.isSending)
+                .accessibilityLabel("換行")
             }
 
             if coordinator.isListeningActive {
                 ProgressView(value: Double(audio.micLevel))
-                    .tint(.accentColor)
-                    .padding(.horizontal, 12)
+                    .tint(micButtonColor)
+                    .padding(.horizontal, 8)
+                    .accessibilityHidden(true)
             }
 
-            VStack(spacing: 6) {
-                Image(systemName: coordinator.isListeningActive ? "waveform" : "mic.fill")
-                    .font(.system(size: 32, weight: .semibold))
-                    .symbolEffect(.pulse, isActive: coordinator.isListeningActive)
-                Text(micButtonLabel)
-                    .font(.headline)
+            Button {
+                coordinator.toggleManualDictation()
+            } label: {
+                VStack(spacing: 6) {
+                    Image(systemName: micSymbolName)
+                        .font(.system(size: 28, weight: .semibold))
+                        .symbolEffect(.pulse, isActive: coordinator.isListeningActive)
+                    Text(micButtonLabel)
+                        .font(.headline)
+                        .multilineTextAlignment(.center)
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, minHeight: 76)
+                .padding(.vertical, 10)
+                .background(micButtonColor, in: RoundedRectangle(cornerRadius: 20))
             }
-            .foregroundStyle(.white)
-            .frame(maxWidth: .infinity)
-            .frame(height: 88)
-            .background(micButtonColor, in: RoundedRectangle(cornerRadius: 28))
-            .scaleEffect(coordinator.isListeningActive ? 0.98 : 1.0)
-            .animation(.easeInOut(duration: 0.12), value: coordinator.isListeningActive)
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { _ in
-                        if !coordinator.isListeningActive {
-                            coordinator.beginHoldToSpeak()
-                        }
-                    }
-                    .onEnded { _ in
-                        if coordinator.isHandsFreeActive {
-                            coordinator.endActiveDictation()
-                        } else {
-                            coordinator.endHoldToSpeak()
-                        }
-                    }
-            )
+            .buttonStyle(.plain)
+            .disabled(!settings.hasApiKey && !coordinator.isListeningActive)
             .accessibilityLabel(micButtonLabel)
-            .accessibilityAddTraits(.isButton)
         }
+    }
+
+    private var micSymbolName: String {
+        if coordinator.isListeningActive {
+            return live.state == .connecting ? "ellipsis.circle" : "stop.circle.fill"
+        }
+        return "mic.fill"
     }
 
     private var micButtonLabel: String {
         if coordinator.isHandsFreeActive {
-            return live.state == .connecting ? "連線 Gemini Live..." : "免觸碰聆聽中（點擊結束）"
+            return live.state == .connecting ? "連線中…（點擊取消）" : "免觸碰聆聽中（點擊結束）"
         }
-        if coordinator.isHoldingMic {
-            return live.state == .connecting ? "連線 Gemini Live..." : "聆聽中，放開送出"
+        if coordinator.isManualListening {
+            if live.state == .connecting {
+                return "連線中…（點擊取消）"
+            }
+            let mins = coordinator.elapsedSeconds / 60
+            let secs = coordinator.elapsedSeconds % 60
+            return String(format: "停止並送出 %02d:%02d", mins, secs)
         }
-        return "按住說話"
+        return "開始錄音"
     }
 
     private var micButtonColor: Color {

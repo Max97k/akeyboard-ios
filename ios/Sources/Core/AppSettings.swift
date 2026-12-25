@@ -4,16 +4,16 @@
 import Combine
 import Foundation
 
-public enum GeminiAuthMode: String, CaseIterable, Identifiable, Sendable {
-    case header = "header"
-    case query = "query"
+public enum ModelChoice: String, CaseIterable, Identifiable, Sendable {
+    case transcribeDefault = "gemini-3.5-transcribe-live"
+    case custom = "custom"
 
     public var id: String { rawValue }
 
     public var displayName: String {
         switch self {
-        case .header: "HTTP Header (x-goog-api-key)"
-        case .query: "Query String (?key=)"
+        case .transcribeDefault: "gemini-3.5-transcribe-live（預設）"
+        case .custom: "自訂模型 ID"
         }
     }
 }
@@ -69,7 +69,7 @@ public final class AppSettings: ObservableObject {
         static let modelId = "settings.model_id"
         static let language = "settings.language_preset"
         static let mode = "settings.transcription_mode"
-        static let authMode = "settings.gemini_auth_mode"
+        static let legacyAuthMode = "settings.gemini_auth_mode"
     }
 
     private let defaults = UserDefaults.standard
@@ -89,13 +89,18 @@ public final class AppSettings: ObservableObject {
         didSet { defaults.set(transcriptionMode.rawValue, forKey: Keys.mode) }
     }
 
-    @Published public var authMode: GeminiAuthMode {
-        didSet { defaults.set(authMode.rawValue, forKey: Keys.authMode) }
-    }
-
     @Published public private(set) var hasApiKey: Bool = false
 
+    public var selectedModelChoice: ModelChoice {
+        modelId.trimmingCharacters(in: .whitespacesAndNewlines) == Self.defaultModelId
+            ? .transcribeDefault
+            : .custom
+    }
+
     public init() {
+        // Clear deprecated auth-mode preference so older installs never stay on query-string auth.
+        defaults.removeObject(forKey: Keys.legacyAuthMode)
+
         let savedModel = defaults.string(forKey: Keys.modelId)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         self.modelId = (savedModel?.isEmpty == false) ? savedModel! : Self.defaultModelId
@@ -105,9 +110,6 @@ public final class AppSettings: ObservableObject {
 
         let savedMode = defaults.string(forKey: Keys.mode)
         self.transcriptionMode = savedMode.flatMap(TranscriptionMode.init(rawValue:)) ?? .smart
-
-        let savedAuth = defaults.string(forKey: Keys.authMode)
-        self.authMode = savedAuth.flatMap(GeminiAuthMode.init(rawValue:)) ?? .header
 
         self.hasApiKey = (KeychainStore.loadApiKey() != nil)
     }

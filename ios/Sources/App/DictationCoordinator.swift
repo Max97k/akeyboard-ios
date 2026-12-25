@@ -12,8 +12,12 @@ struct RecentTranscriptItem: Identifiable, Equatable, Sendable {
 
 @MainActor
 final class DictationCoordinator: ObservableObject {
-    @Published private(set) var isHoldingMic: Bool = false
+    static let maxManualRecordingSeconds = 90
+    private static let maxRecentItems = 3
+
+    @Published private(set) var isManualListening: Bool = false
     @Published private(set) var isHandsFreeActive: Bool = false
+    @Published private(set) var elapsedSeconds: Int = 0
     @Published private(set) var interimText: String = ""
     @Published private(set) var finalText: String = ""
     @Published private(set) var statusBanner: String?
@@ -30,11 +34,11 @@ final class DictationCoordinator: ObservableObject {
     private var sentCurrentUtterance: Bool = false
     private var utteranceSeq: Int = 0
     private var activeStartTask: Task<Void, Never>?
+    private var manualTimerTask: Task<Void, Never>?
     private var silenceDetector = SilenceDetector()
-    private static let maxRecentItems = 3
 
     var isListeningActive: Bool {
-        isHoldingMic || isHandsFreeActive
+        isManualListening || isHandsFreeActive
     }
 
     var shouldKeepScreenAwake: Bool {
@@ -65,8 +69,7 @@ final class DictationCoordinator: ObservableObject {
                 apiKey: apiKey,
                 modelId: self.settings.modelId,
                 languageCodes: self.settings.languagePreset.codes,
-                mode: self.settings.transcriptionMode,
-                authMode: self.settings.authMode
+                mode: self.settings.transcriptionMode
             )
         }
     }
@@ -85,22 +88,31 @@ final class DictationCoordinator: ObservableObject {
         startDictation(handsFree: true)
     }
 
-    func beginHoldToSpeak() {
-        guard !isListeningActive else { return }
+    func toggleManualDictation() {
+        if isListeningActive {
+            endActiveDictation()
+            return
+        }
         startDictation(handsFree: false)
-    }
-
-    func endHoldToSpeak() {
-        guard isHoldingMic else { return }
-        endActiveDictation()
     }
 
     func endActiveDictation() {
         guard isListeningActive else { return }
         let seq = utteranceSeq
-        isHoldingMic = false
+        let wasConnecting = (live.state == .connecting) || !audio.isCapturing
+
+        activeStartTask?.cancel()
+        activeStartTask = nil
+        stopManualTimer()
+        isManualListening = false
         isHandsFreeActive = false
         audio.stop()
+
+        if wasConnecting {
+            live.disconnect()
+            diagnostics.log(.live, "cancelled while connecting")
+            return
+        }
 
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -111,14 +123,23 @@ final class DictationCoordinator: ObservableObject {
     }
 
     func abortActiveDictation(reason: String) {
-        guard isListeningActive || audio.isCapturing || live.state == .streaming else { return }
-        isHoldingMic = false
-        isHandsFreeActive = false
+        guard isListeningActive || audio.isCapturing || live.state == .streaming || live.state == .connecting else { return }
+        let wasConnecting = (live.state == .connecting) && !audio.isCapturing
+
         activeStartTask?.cancel()
         activeStartTask = nil
+        stopManualTimer()
+        isManualListening = false
+        isHandsFreeActive = false
         audio.stop()
         statusBanner = reason
         diagnostics.log(.audio, "aborted: \(reason)")
+
+        if wasConnecting {
+            live.disconnect()
+            return
+        }
+
         let seq = utteranceSeq
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -142,9 +163,10 @@ final class DictationCoordinator: ObservableObject {
         interimText = ""
         utteranceFinalBuffer = ""
         sentCurrentUtterance = false
+        elapsedSeconds = 0
 
         guard let apiKey = settings.currentApiKey() else {
-            statusBanner = "尚未設定 Gemini API Key，請先點右上角設定。"
+            statusBanner = "尚未設定 Gemini API Key，請先點左上角設定。"
             return
         }
 
@@ -153,7 +175,8 @@ final class DictationCoordinator: ObservableObject {
             silenceDetector.start(at: ProcessInfo.processInfo.systemUptime)
             diagnostics.log(.audio, "hands-free started (silence=\(silenceDetector.silenceDuration)s)")
         } else {
-            isHoldingMic = true
+            isManualListening = true
+            startManualTimer(seq: seq)
         }
 
         activeStartTask?.cancel()
@@ -162,23 +185,24 @@ final class DictationCoordinator: ObservableObject {
 
             let granted = await self.audio.requestPermissionIfNeeded()
             guard granted else {
-                self.isHoldingMic = false
+                self.stopManualTimer()
+                self.isManualListening = false
                 self.isHandsFreeActive = false
                 self.statusBanner = "尚未開啟麥克風權限，請前往系統設定允許。"
                 return
             }
-            guard self.isListeningActive, self.utteranceSeq == seq else { return }
+            guard !Task.isCancelled, self.isListeningActive, self.utteranceSeq == seq else { return }
 
             let ready = await self.live.startUtterance(
                 apiKey: apiKey,
                 modelId: self.settings.modelId,
                 languageCodes: self.settings.languagePreset.codes,
-                mode: self.settings.transcriptionMode,
-                authMode: self.settings.authMode
+                mode: self.settings.transcriptionMode
             )
-            guard ready, self.isListeningActive, self.utteranceSeq == seq else {
+            guard ready, !Task.isCancelled, self.isListeningActive, self.utteranceSeq == seq else {
                 if self.utteranceSeq == seq {
-                    self.isHoldingMic = false
+                    self.stopManualTimer()
+                    self.isManualListening = false
                     self.isHandsFreeActive = false
                 }
                 return
@@ -197,12 +221,35 @@ final class DictationCoordinator: ObservableObject {
                     }
                 }
             } catch {
-                self.isHoldingMic = false
+                self.stopManualTimer()
+                self.isManualListening = false
                 self.isHandsFreeActive = false
                 self.statusBanner = "麥克風啟動失敗：\(error.localizedDescription)"
                 await self.live.finishUtterance()
             }
         }
+    }
+
+    private func startManualTimer(seq: Int) {
+        manualTimerTask?.cancel()
+        manualTimerTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, !Task.isCancelled, self.isManualListening, self.utteranceSeq == seq else { return }
+                self.elapsedSeconds += 1
+                if self.elapsedSeconds >= Self.maxManualRecordingSeconds {
+                    self.statusBanner = "已達 \(Self.maxManualRecordingSeconds) 秒上限，自動停止並送出"
+                    self.diagnostics.log(.audio, "manual recording hit \(Self.maxManualRecordingSeconds)s cap")
+                    self.endActiveDictation()
+                    return
+                }
+            }
+        }
+    }
+
+    private func stopManualTimer() {
+        manualTimerTask?.cancel()
+        manualTimerTask = nil
     }
 
     private func handleHandsFreeLevel(_ level: Float, at now: TimeInterval, seq: Int) {
@@ -244,7 +291,8 @@ final class DictationCoordinator: ObservableObject {
             guard let self else { return }
             self.statusBanner = error.userMessage
             if self.isListeningActive {
-                self.isHoldingMic = false
+                self.stopManualTimer()
+                self.isManualListening = false
                 self.isHandsFreeActive = false
                 self.audio.stop()
             }

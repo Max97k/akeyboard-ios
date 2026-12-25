@@ -100,33 +100,18 @@ public enum GeminiLiveProtocol {
 
     public static func makeWebSocketRequest(
         apiKey: String,
-        authMode: GeminiAuthMode,
         baseURL: String = defaultWSBaseURL
     ) throws -> URLRequest {
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedKey.isEmpty else {
             throw GeminiLiveError.invalidKey
         }
-        switch authMode {
-        case .header:
-            guard let url = URL(string: baseURL) else {
-                throw GeminiLiveError.network("Invalid WebSocket URL")
-            }
-            var request = URLRequest(url: url)
-            request.setValue(trimmedKey, forHTTPHeaderField: "x-goog-api-key")
-            return request
-        case .query:
-            guard var components = URLComponents(string: baseURL) else {
-                throw GeminiLiveError.network("Invalid WebSocket URL")
-            }
-            var items = components.queryItems ?? []
-            items.append(URLQueryItem(name: "key", value: trimmedKey))
-            components.queryItems = items
-            guard let url = components.url else {
-                throw GeminiLiveError.network("Invalid WebSocket URL")
-            }
-            return URLRequest(url: url)
+        guard let url = URL(string: baseURL) else {
+            throw GeminiLiveError.network("Invalid WebSocket URL")
         }
+        var request = URLRequest(url: url)
+        request.setValue(trimmedKey, forHTTPHeaderField: "x-goog-api-key")
+        return request
     }
 
     public static func parseServerMessage(_ text: String) -> GeminiServerEvent {

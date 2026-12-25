@@ -63,20 +63,22 @@
 > **範圍說明**：`v0.1` 涵蓋 **M1 + M2**（見 §9）；標註 `（見 §9 M3）` 者為 `v0.1` 之後的進階里程碑。
 
 ### 3.1 語音遙控主畫面 (Remote Dictation)
-* **BLE 狀態列**：顯示目前狀態（`廣播中 / 等待連線`、`已連線 + maximumUpdateValueLength`、`藍牙未開啟`、`錯誤 + 代碼`）。
+* **狀態摘要卡**：清楚並排顯示 `Windows 電腦`（BLE 連線狀態）與 `Google 語音`（Live 狀態），點擊開啟診斷頁。
 * **轉寫預覽區**：即時顯示 `Interim`（暫存字幕）與 `Final`（定稿）。**`Interim` 僅供 iPhone 預覽，絕不送往 PC；僅 `Final` 定稿透過 BLE 送往 Windows。**
-* **按住說話按鈕 (Hold-to-Speak)**：採精簡 **4 狀態機**（`Idle → Connecting → Streaming → Error`）。按住後建立／重用 WebSocket，待收到 `setupComplete` 才開始傳送音訊；放開後送出 `activityEnd`。
-* **遠端控制鍵**：`Backspace`、`Enter` 按鈕。
+* **點擊切換錄音按鈕 (Tap-to-Toggle)**：採精簡 **4 狀態機**（`Idle → Connecting → Streaming → Error`）。點一下「開始錄音」並待收到 `setupComplete` 後送出音訊；再點一下「停止並送出」送出 `activityEnd`（連線中再點一下直接取消）。手動模式設 **90 秒**硬上限自動停止並提示。
+* **遠端控制鍵**：`刪除`（`Backspace`）、`換行`（`Enter`）按鈕。
 * **最後一筆失敗重送（單槽）**：傳送失敗（收到錯誤 ACK、逾時或斷線）時保留最後一筆待送內容並顯示「重送」按鈕；不建立背景 FIFO 重試佇列。
-* **最近 3 筆記憶體歷史（見 §9 M3）**：僅存於 RAM（App 行程終止即清除），支援重送 PC 或複製到剪貼簿。
+* **最近 3 筆記憶體歷史（見 §9 M3）**：僅存於 RAM（App 行程終止即清除），提供 `44×44 pt` 以上觸控熱區的複製與重送按鈕。
 
 ### 3.2 設定畫面 (Settings)
-* **API Key**：使用 `SecureField` 輸入，支援貼上（自動去除頭尾空白）與「驗證」按鈕；儲存於 Keychain（`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`）。
+* **API Key**：提供連結直達 `https://aistudio.google.com/apikey`；使用 `SecureField` 輸入，支援貼上（自動去除頭尾空白）與「驗證並儲存」按鈕（**驗證通過後**才存入 Keychain `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`）。
   * **驗證方式**：以 HTTPS `GET https://generativelanguage.googleapis.com/v1beta/models` 並帶入 `x-goog-api-key` header 探測；`200` 判定通過、`400/401/403` 判定 `InvalidKey`、`429` 判定 `QuotaExceeded`、其餘失敗歸類為 `Network`。
-* **模型選擇**：單一可編輯 Model ID 文字欄，預設 `gemini-3.5-transcribe-live`（不做動態 `models.list` 查詢與篩選）。
+* **模型選擇**：原生 `Picker`（預設 `gemini-3.5-transcribe-live`／`自訂模型 ID`），選擇自訂時才顯示輸入欄（不做動態 `models.list` 篩選）。
 * **語言設定**：預設 `zh-TW`；選項包含 `zh-TW`、`zh-TW + en-US`、自動偵測（`[]`）、`zh-CN`、`en-US`、`ja-JP`、`ko-KR`。
 * **轉寫模式**：`SMART`（預設，去除口語贅字與重複）與 `VERBATIM`（逐字）。
-* **Action Button 支援（見 §9 M3）**：實作 `AppIntent` / 捷徑，供 iPhone 17 側邊動作按鈕直接開啟遙控器。
+* **Windows 電腦程式**：提供 GitHub 下載連結、完整安裝／啟動指令（`pip install bleak==3.1.0` + `python akeyboard_ble_bridge.py`，支援複製按鈕）與 ENG 輸入法提醒。
+* **關於 AKeyboard**：顯示 `Bundle.main` 的版本號與 Build 編號，並附 GitHub 原始碼連結。
+* **Action Button 支援（見 §9 M3）**：實作 `AppIntent` / 捷徑，供 iPhone 17 側邊動作按鈕啟動免觸碰語音輸入（停頓 1.2 秒自動停止並送出）。
 
 ### 3.3 雙端診斷與錯誤顯示 (Diagnostics & Error Reporting)
 由於開發環境無實體 Mac 可接 Xcode Console，雙端必須內建可直接排錯的診斷介面（v0.1 僅保留排錯必要欄位，暫不納入延遲統計或音訊區塊計數器）：
@@ -96,7 +98,7 @@
 ### 4.1 Gemini Live API
 * **WebSocket Endpoint**：
   `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`
-* **認證方式**：優先透過 **`x-goog-api-key` HTTP header** 傳遞（避免金鑰出現在 URL 與系統錯誤訊息中）；若 M2 實測伺服器不接受 header，再退回 `?key=<API_KEY>` query string 並於所有日誌路徑執行雙重遮罩。
+* **認證方式**：固定透過 **`x-goog-api-key` HTTP header** 傳遞（已於 Build 4 實機驗證通過，不將金鑰置於 URL；日誌仍維持遮罩 `key=REDACTED` 與原始 Key 子字串）。
 * **`setup` JSON 範例**：
   ```json
   {

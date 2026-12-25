@@ -12,83 +12,101 @@ struct DiagnosticsView: View {
     @ObservedObject var diagnostics: DiagnosticsStore
 
     @State private var isProbing: Bool = false
-    @State private var manualBleText: String = "AKeyboard M1 測試 🚀"
+    @State private var showTechnicalDetails: Bool = false
+    @State private var manualBleText: String = "AKeyboard 測試 🚀"
+
+    private var isLiveBusy: Bool {
+        live.state == .connecting || live.state == .streaming
+    }
 
     var body: some View {
         List {
-            Section("API + Live 握手探測") {
+            Section {
                 Button {
                     runProbe()
                 } label: {
                     HStack {
-                        Image(systemName: "waveform.badge.magnifyingglass")
-                        Text(isProbing ? "探測中..." : "執行 API + Live 握手探測")
+                        Label(isProbing ? "測試中…" : "測試連線", systemImage: "waveform.badge.magnifyingglass")
+                            .font(.body)
                         Spacer()
                         if isProbing {
                             ProgressView()
                         }
                     }
+                    .frame(minHeight: 44)
                 }
-                .disabled(isProbing || !settings.hasApiKey)
+                .disabled(isProbing || !settings.hasApiKey || isLiveBusy)
 
                 if !settings.hasApiKey {
                     Text("請先至設定頁儲存 Gemini API Key。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                } else if isLiveBusy {
+                    Text("錄音或連線進行中，請結束後再測試。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
+
                 if let result = live.lastProbeResult {
                     Text(result)
-                        .font(.system(.caption, design: .monospaced))
+                        .font(.footnote)
                         .textSelection(.enabled)
                 }
+            } header: {
+                Text("Google 語音連線測試")
+            } footer: {
+                Text("確認 API Key 有效且可連上 Google 伺服器（不需連接電腦）。")
             }
 
-            Section("BLE 狀態") {
-                LabeledContent("CBManagerState", value: ble.bluetoothStateText)
-                LabeledContent("廣播中", value: ble.isAdvertising ? "是" : "否")
-                LabeledContent("PC 已訂閱", value: ble.isSubscribed ? "是" : "否")
-                LabeledContent("maxUpdateValueLength", value: "\(ble.maxUpdateLength) bytes")
-                LabeledContent("最後錯誤碼", value: ble.lastErrorCode ?? "無")
-            }
+            Section("Windows 電腦藍牙連線") {
+                LabeledContent("連線狀態", value: ble.isSubscribed ? "已連線" : "等待連線")
+                    .font(.subheadline)
+                LabeledContent("詳細狀態", value: ble.lastStatus)
+                    .font(.footnote)
 
-            Section("Gemini Live & 音訊") {
-                LabeledContent("WebSocket 狀態", value: live.state.label)
-                LabeledContent("認證方式", value: settings.authMode.rawValue)
-                LabeledContent("Model ID", value: settings.modelId)
-                LabeledContent("Setup 延遲", value: live.lastSetupLatencyMs.map { "\($0) ms" } ?? "-")
-                LabeledContent("Last Close Code", value: live.lastCloseCode.map(String.init) ?? "-")
-                LabeledContent("硬體取樣率", value: audio.hardwareSampleRate > 0 ? "\(Int(audio.hardwareSampleRate)) Hz" : "-")
-                LabeledContent("已送出 PCM 區塊", value: "\(audio.chunksEmitted)")
-                LabeledContent("麥克風音量") {
-                    ProgressView(value: Double(audio.micLevel))
-                        .frame(width: 110)
-                }
-            }
-
-            Section("手動 BLE 測試（隔離排錯）") {
                 TextField("測試文字", text: $manualBleText)
+                    .font(.body)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                HStack {
-                    Button("送出測試文字") {
-                        ble.send(.text(manualBleText))
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!ble.isSubscribed || ble.isSending || manualBleText.isEmpty)
 
-                    Spacer()
-
-                    Button("重新廣播") {
-                        ble.restartAdvertising()
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        sendTestButton
+                        Spacer()
+                        reopenConnectionButton
                     }
-                    .buttonStyle(.bordered)
-                    .disabled(ble.isSubscribed)
+                    VStack(alignment: .leading, spacing: 10) {
+                        sendTestButton
+                        reopenConnectionButton
+                    }
                 }
+            }
+
+            Section {
+                DisclosureGroup("進階技術資訊", isExpanded: $showTechnicalDetails) {
+                    LabeledContent("CBManagerState", value: ble.bluetoothStateText)
+                    LabeledContent("開放連線中", value: ble.isAdvertising ? "是" : "否")
+                    LabeledContent("maxUpdateValueLength", value: "\(ble.maxUpdateLength) bytes")
+                    LabeledContent("BLE 錯誤碼", value: ble.lastErrorCode ?? "無")
+                    LabeledContent("WebSocket 狀態", value: live.state.label)
+                    LabeledContent("Model ID", value: settings.modelId)
+                    LabeledContent("Setup 延遲", value: live.lastSetupLatencyMs.map { "\($0) ms" } ?? "-")
+                    LabeledContent("Last Close Code", value: live.lastCloseCode.map(String.init) ?? "-")
+                    LabeledContent("硬體取樣率", value: audio.hardwareSampleRate > 0 ? "\(Int(audio.hardwareSampleRate)) Hz" : "-")
+                    LabeledContent("已送出 PCM 區塊", value: "\(audio.chunksEmitted)")
+                    LabeledContent("麥克風音量") {
+                        ProgressView(value: Double(audio.micLevel))
+                            .frame(width: 110)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .font(.footnote)
             }
 
             Section("環形日誌（\(diagnostics.entries.count) / \(DiagnosticsStore.maxEntries)）") {
                 if diagnostics.entries.isEmpty {
                     Text("尚無日誌")
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(diagnostics.entries.reversed()) { entry in
@@ -99,7 +117,7 @@ struct DiagnosticsView: View {
                 }
             }
         }
-        .navigationTitle("診斷日誌")
+        .navigationTitle("診斷")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button("複製") {
@@ -112,6 +130,24 @@ struct DiagnosticsView: View {
         }
     }
 
+    private var sendTestButton: some View {
+        Button("傳送測試文字") {
+            ble.send(.text(manualBleText))
+        }
+        .buttonStyle(.borderedProminent)
+        .frame(minHeight: 44)
+        .disabled(!ble.isSubscribed || ble.isSending || manualBleText.isEmpty)
+    }
+
+    private var reopenConnectionButton: some View {
+        Button("重新開放電腦連線") {
+            ble.restartAdvertising()
+        }
+        .buttonStyle(.bordered)
+        .frame(minHeight: 44)
+        .disabled(ble.isSubscribed)
+    }
+
     private func runProbe() {
         guard let key = settings.currentApiKey() else { return }
         isProbing = true
@@ -120,8 +156,7 @@ struct DiagnosticsView: View {
                 apiKey: key,
                 modelId: settings.modelId,
                 languageCodes: settings.languagePreset.codes,
-                mode: settings.transcriptionMode,
-                authMode: settings.authMode
+                mode: settings.transcriptionMode
             )
             isProbing = false
         }

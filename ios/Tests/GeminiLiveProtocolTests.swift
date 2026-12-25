@@ -51,14 +51,10 @@ final class GeminiLiveProtocolTests: XCTestCase {
         XCTAssertEqual(audio?["data"] as? String, pcm.base64EncodedString())
     }
 
-    func testMakeWebSocketRequestHeaderAndQueryModes() throws {
-        let headerReq = try GeminiLiveProtocol.makeWebSocketRequest(apiKey: "TEST_KEY", authMode: .header)
+    func testMakeWebSocketRequestUsesHeaderAuth() throws {
+        let headerReq = try GeminiLiveProtocol.makeWebSocketRequest(apiKey: "TEST_KEY")
         XCTAssertEqual(headerReq.value(forHTTPHeaderField: "x-goog-api-key"), "TEST_KEY")
         XCTAssertFalse(headerReq.url?.absoluteString.contains("TEST_KEY") ?? true)
-
-        let queryReq = try GeminiLiveProtocol.makeWebSocketRequest(apiKey: "TEST_KEY", authMode: .query)
-        XCTAssertNil(queryReq.value(forHTTPHeaderField: "x-goog-api-key"))
-        XCTAssertTrue(queryReq.url?.absoluteString.contains("key=TEST_KEY") ?? false)
     }
 
     func testParseServerMessages() {

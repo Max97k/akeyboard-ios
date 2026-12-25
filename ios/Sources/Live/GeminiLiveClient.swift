@@ -12,9 +12,9 @@ public enum GeminiLiveState: Equatable, Sendable {
 
     public var label: String {
         switch self {
-        case .idle: "待機"
+        case .idle: "就緒"
         case .connecting: "連線中"
-        case .streaming: "串流中"
+        case .streaming: "聆聽中"
         case .error(let code): "錯誤: \(code)"
         }
     }
@@ -42,11 +42,11 @@ public final class GeminiLiveClient: ObservableObject {
     private var activeModelId: String?
     private var activeLanguages: [String] = []
     private var activeMode: TranscriptionMode = .smart
-    private var activeAuthMode: GeminiAuthMode = .header
 
     private var setupContinuation: CheckedContinuation<Bool, Never>?
     private var finalizeContinuation: CheckedContinuation<Void, Never>?
     private var finalizeDebounceTask: Task<Void, Never>?
+    private var sessionGeneration: Int = 0
     private var isSetupComplete = false
     private var isFinalizing = false
     private var receivedFinalInCurrentUtterance = false
@@ -63,8 +63,7 @@ public final class GeminiLiveClient: ObservableObject {
         apiKey: String,
         modelId: String,
         languageCodes: [String],
-        mode: TranscriptionMode,
-        authMode: GeminiAuthMode
+        mode: TranscriptionMode
     ) async {
         guard state != .connecting && state != .streaming else { return }
         let canReuse = (webSocketTask != nil)
@@ -73,7 +72,6 @@ public final class GeminiLiveClient: ObservableObject {
             && activeModelId == modelId
             && activeLanguages == languageCodes
             && activeMode == mode
-            && activeAuthMode == authMode
         if canReuse {
             scheduleIdleTTL()
             return
@@ -83,8 +81,7 @@ public final class GeminiLiveClient: ObservableObject {
             apiKey: apiKey,
             modelId: modelId,
             languageCodes: languageCodes,
-            mode: mode,
-            authMode: authMode
+            mode: mode
         )
         if ok {
             state = .idle
@@ -97,8 +94,7 @@ public final class GeminiLiveClient: ObservableObject {
         apiKey: String,
         modelId: String,
         languageCodes: [String],
-        mode: TranscriptionMode,
-        authMode: GeminiAuthMode
+        mode: TranscriptionMode
     ) async -> Bool {
         idleTimerTask?.cancel()
         idleTimerTask = nil
@@ -109,7 +105,6 @@ public final class GeminiLiveClient: ObservableObject {
             && activeModelId == modelId
             && activeLanguages == languageCodes
             && activeMode == mode
-            && activeAuthMode == authMode
 
         if !canReuse {
             disconnect()
@@ -117,8 +112,7 @@ public final class GeminiLiveClient: ObservableObject {
                 apiKey: apiKey,
                 modelId: modelId,
                 languageCodes: languageCodes,
-                mode: mode,
-                authMode: authMode
+                mode: mode
             )
             if !connected {
                 return false
@@ -148,10 +142,12 @@ public final class GeminiLiveClient: ObservableObject {
     }
 
     public func finishUtterance() async {
-        guard let ws = webSocketTask else {
-            state = .idle
+        // Never send activityEnd on an unready socket; cancel cleanly instead.
+        guard let ws = webSocketTask, isSetupComplete, state != .connecting else {
+            disconnect()
             return
         }
+        let gen = sessionGeneration
         isFinalizing = true
         sendTextFrame(GeminiLiveProtocol.activityEndJSON, on: ws)
         diagnostics.log(.live, "activityEnd sent (debounce \(Self.finalizeDebounceMs)ms, max \(Int(GeminiLiveProtocol.finalizeWaitSeconds))s)")
@@ -163,10 +159,12 @@ public final class GeminiLiveClient: ObservableObject {
             }
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(GeminiLiveProtocol.finalizeWaitSeconds))
-                self?.resolveFinalizeIfPending()
+                guard let self, self.sessionGeneration == gen else { return }
+                self.resolveFinalizeIfPending()
             }
         }
 
+        guard sessionGeneration == gen else { return }
         if case .error = state {
             return
         }
@@ -175,6 +173,7 @@ public final class GeminiLiveClient: ObservableObject {
     }
 
     public func disconnect() {
+        sessionGeneration += 1
         idleTimerTask?.cancel()
         idleTimerTask = nil
         receiveLoopTask?.cancel()
@@ -227,18 +226,17 @@ public final class GeminiLiveClient: ObservableObject {
         apiKey: String,
         modelId: String,
         languageCodes: [String],
-        mode: TranscriptionMode,
-        authMode: GeminiAuthMode
+        mode: TranscriptionMode
     ) async -> String {
         let start = Date()
-        diagnostics.log(.live, "probe start auth=\(authMode.rawValue) model=\(modelId)")
+        diagnostics.log(.live, "probe start model=\(modelId)")
         var report: [String] = []
 
         switch await validateApiKey(apiKey) {
         case .success(let count):
-            report.append("REST models.list: OK (\(count) models)")
+            report.append("API Key: 正常（\(count) 個模型）")
         case .failure(let err):
-            let msg = "REST 失敗: \(err.code) - \(err.userMessage)"
+            let msg = "API Key 驗證失敗：\(err.code) - \(err.userMessage)"
             lastProbeResult = msg
             return msg
         }
@@ -248,24 +246,22 @@ public final class GeminiLiveClient: ObservableObject {
             apiKey: apiKey,
             modelId: modelId,
             languageCodes: languageCodes,
-            mode: mode,
-            authMode: authMode
+            mode: mode
         )
         let elapsed = Int(Date().timeIntervalSince(start) * 1000)
         if ok {
-            report.append("WS setupComplete: OK (\(lastSetupLatencyMs ?? elapsed) ms)")
-            report.append("Auth: \(authMode.rawValue)")
+            report.append("Google 語音握手: 正常（\(lastSetupLatencyMs ?? elapsed) ms）")
             disconnect()
-            let summary = report.joined(separator: " | ")
+            let summary = report.joined(separator: "\n")
             lastProbeResult = summary
-            diagnostics.log(.live, "probe ok: \(summary)")
+            diagnostics.log(.live, "probe ok: \(summary.replacingOccurrences(of: "\n", with: " | "))")
             return summary
         } else {
-            report.append("WS setup 失敗 (close=\(lastCloseCode.map(String.init) ?? "N/A"), state=\(state.label))")
+            report.append("Google 語音握手失敗（close=\(lastCloseCode.map(String.init) ?? "N/A"), state=\(state.label)）")
             disconnect()
-            let summary = report.joined(separator: " | ")
+            let summary = report.joined(separator: "\n")
             lastProbeResult = summary
-            diagnostics.log(.err, "probe failed: \(summary)")
+            diagnostics.log(.err, "probe failed: \(summary.replacingOccurrences(of: "\n", with: " | "))")
             return summary
         }
     }
@@ -274,9 +270,10 @@ public final class GeminiLiveClient: ObservableObject {
         apiKey: String,
         modelId: String,
         languageCodes: [String],
-        mode: TranscriptionMode,
-        authMode: GeminiAuthMode
+        mode: TranscriptionMode
     ) async -> Bool {
+        sessionGeneration += 1
+        let gen = sessionGeneration
         state = .connecting
         isSetupComplete = false
         lastCloseCode = nil
@@ -284,12 +281,11 @@ public final class GeminiLiveClient: ObservableObject {
         activeModelId = modelId
         activeLanguages = languageCodes
         activeMode = mode
-        activeAuthMode = authMode
 
         let request: URLRequest
         let setupJSON: String
         do {
-            request = try GeminiLiveProtocol.makeWebSocketRequest(apiKey: apiKey, authMode: authMode)
+            request = try GeminiLiveProtocol.makeWebSocketRequest(apiKey: apiKey)
             setupJSON = try GeminiLiveProtocol.makeSetupJSON(
                 modelId: modelId,
                 languageCodes: languageCodes,
@@ -307,7 +303,7 @@ public final class GeminiLiveClient: ObservableObject {
         let ws = session.webSocketTask(with: request)
         webSocketTask = ws
         ws.resume()
-        diagnostics.log(.live, "ws connecting auth=\(authMode.rawValue) model=\(GeminiLiveProtocol.cleanModelId(modelId))")
+        diagnostics.log(.live, "ws connecting model=\(GeminiLiveProtocol.cleanModelId(modelId))")
 
         startReceiveLoop(on: ws, apiKey: apiKey)
         sendTextFrame(setupJSON, on: ws)
@@ -316,13 +312,14 @@ public final class GeminiLiveClient: ObservableObject {
             setupContinuation = cont
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(GeminiLiveProtocol.setupTimeoutSeconds))
-                guard let self, self.setupContinuation != nil else { return }
+                guard let self, self.sessionGeneration == gen, self.setupContinuation != nil else { return }
                 self.diagnostics.log(.err, "setup timeout (\(Int(GeminiLiveProtocol.setupTimeoutSeconds))s)")
                 self.resolveSetupIfPending(success: false)
                 self.fail(.network("setup 逾時（10 秒）"))
             }
         }
 
+        guard sessionGeneration == gen else { return false }
         if succeeded {
             let ms = Int(Date().timeIntervalSince(start) * 1000)
             lastSetupLatencyMs = ms
@@ -433,19 +430,19 @@ public final class GeminiLiveClient: ObservableObject {
         }
     }
 
-    private func resolveSetupIfPending(success: Bool) {
-        if let cont = setupContinuation {
-            setupContinuation = nil
-            cont.resume(returning: success)
-        }
-    }
-
     private func scheduleFinalizeDebounce() {
         finalizeDebounceTask?.cancel()
         finalizeDebounceTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(Self.finalizeDebounceMs))
             guard let self, !Task.isCancelled else { return }
             self.resolveFinalizeIfPending()
+        }
+    }
+
+    private func resolveSetupIfPending(success: Bool) {
+        if let cont = setupContinuation {
+            setupContinuation = nil
+            cont.resume(returning: success)
         }
     }
 
