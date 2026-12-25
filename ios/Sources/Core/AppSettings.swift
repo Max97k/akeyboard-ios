@@ -69,6 +69,7 @@ public final class AppSettings: ObservableObject {
         static let modelId = "settings.model_id"
         static let language = "settings.language_preset"
         static let mode = "settings.transcription_mode"
+        static let autoCopyWhenDisconnected = "settings.auto_copy_when_disconnected"
         static let legacyAuthMode = "settings.gemini_auth_mode"
     }
 
@@ -87,6 +88,10 @@ public final class AppSettings: ObservableObject {
 
     @Published public var transcriptionMode: TranscriptionMode {
         didSet { defaults.set(transcriptionMode.rawValue, forKey: Keys.mode) }
+    }
+
+    @Published public var autoCopyWhenPCDisconnected: Bool {
+        didSet { defaults.set(autoCopyWhenPCDisconnected, forKey: Keys.autoCopyWhenDisconnected) }
     }
 
     @Published public private(set) var hasApiKey: Bool = false
@@ -110,6 +115,12 @@ public final class AppSettings: ObservableObject {
 
         let savedMode = defaults.string(forKey: Keys.mode)
         self.transcriptionMode = savedMode.flatMap(TranscriptionMode.init(rawValue:)) ?? .smart
+
+        if defaults.object(forKey: Keys.autoCopyWhenDisconnected) == nil {
+            self.autoCopyWhenPCDisconnected = true
+        } else {
+            self.autoCopyWhenPCDisconnected = defaults.bool(forKey: Keys.autoCopyWhenDisconnected)
+        }
 
         self.hasApiKey = (KeychainStore.loadApiKey() != nil)
     }

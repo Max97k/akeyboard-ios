@@ -28,6 +28,8 @@ struct ContentView: View {
                     micDeniedBanner
                 } else if let banner = coordinator.statusBanner {
                     errorBanner(banner)
+                } else if let info = coordinator.infoBanner {
+                    infoBanner(info)
                 }
 
                 transcriptCard
@@ -227,6 +229,18 @@ struct ContentView: View {
         }
         .padding(12)
         .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func infoBanner(_ message: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+            Text(message)
+                .font(.footnote)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(12)
+        .background(Color.green.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
     }
 
     private var transcriptCard: some View {

@@ -98,6 +98,8 @@ struct SettingsView: View {
                         Text(mode.displayName).tag(mode)
                     }
                 }
+
+                Toggle("未連電腦時自動複製到剪貼簿", isOn: $settings.autoCopyWhenPCDisconnected)
             }
 
             Section {

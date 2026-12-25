@@ -3,6 +3,7 @@
 
 import Combine
 import Foundation
+import UIKit
 
 struct RecentTranscriptItem: Identifiable, Equatable, Sendable {
     let id = UUID()
@@ -21,6 +22,7 @@ final class DictationCoordinator: ObservableObject {
     @Published private(set) var interimText: String = ""
     @Published private(set) var finalText: String = ""
     @Published private(set) var statusBanner: String?
+    @Published private(set) var infoBanner: String?
     @Published private(set) var recentHistory: [RecentTranscriptItem] = []
     @Published private(set) var completionHapticCount: Int = 0
 
@@ -160,6 +162,7 @@ final class DictationCoordinator: ObservableObject {
         utteranceSeq += 1
         let seq = utteranceSeq
         statusBanner = nil
+        infoBanner = nil
         interimText = ""
         utteranceFinalBuffer = ""
         sentCurrentUtterance = false
@@ -307,6 +310,12 @@ final class DictationCoordinator: ObservableObject {
         finalText = trimmed
         recordHistory(trimmed)
         completionHapticCount += 1
+        if !ble.isSubscribed && settings.autoCopyWhenPCDisconnected {
+            UIPasteboard.general.string = trimmed
+            infoBanner = "已複製到剪貼簿（未連接電腦）"
+            diagnostics.log(.ble, "auto-copied final to clipboard (pc disconnected)")
+            return
+        }
         ble.send(.text(trimmed))
     }
 

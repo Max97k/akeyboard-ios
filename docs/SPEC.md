@@ -76,6 +76,7 @@
 * **模型選擇**：原生 `Picker`（預設 `gemini-3.5-transcribe-live`／`自訂模型 ID`），選擇自訂時才顯示輸入欄（不做動態 `models.list` 篩選）。
 * **語言設定**：預設 `zh-TW`；選項包含 `zh-TW`、`zh-TW + en-US`、自動偵測（`[]`）、`zh-CN`、`en-US`、`ja-JP`、`ko-KR`。
 * **轉寫模式**：`SMART`（預設，去除口語贅字與重複）與 `VERBATIM`（逐字）。
+* **未連電腦時自動複製到剪貼簿**：預設開啟；未連接 Windows PC 時，定稿自動靜默寫入 `UIPasteboard.general.string` 並顯示提示。
 * **Windows 電腦程式**：提供 GitHub 下載連結、完整安裝／啟動指令（`pip install bleak==3.1.0` + `python akeyboard_ble_bridge.py`，支援複製按鈕）與 ENG 輸入法提醒。
 * **關於 AKeyboard**：顯示 `Bundle.main` 的版本號與 Build 編號，並附 GitHub 原始碼連結。
 * **Action Button 支援（見 §9 M3）**：實作 `AppIntent` / 捷徑，供 iPhone 17 側邊動作按鈕啟動免觸碰語音輸入（停頓 1.2 秒自動停止並送出）。
@@ -236,7 +237,7 @@ akeyboard-ios/
 ```
 
 * **CI 分流**（分片、解析、錯誤映射等純邏輯必須與 UIKit/CoreBluetooth/Win32 解耦）：
-  1. `ios` Job（`macos-latest`）：`xcodegen generate` → `xcodebuild test` → 編譯無簽名 `.app` 打包成未簽署 `.ipa` 上傳 Artifact。
+  1. `ios` Job（預設 `macos-26`／Xcode 26 + iOS 26 SDK；手動觸發可切換 `macos-15` 或 `macos-15-intel` 備援）：`xcodegen generate` → `xcodebuild test` → 編譯無簽名 `.app` 打包成未簽署 `.ipa` 上傳 Artifact。
   2. `bridge` Job（`windows-latest`）：安裝 `bridge/requirements.txt` → 執行 `python -m unittest discover -s bridge -p "test_*.py"`。
 
 ### 6.1 側載與續簽流程
