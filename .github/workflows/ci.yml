@@ -20,7 +20,7 @@ jobs:
         run: python -m unittest discover -s bridge -p "test_*.py" -v
 
   ios:
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
