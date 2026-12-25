@@ -1,0 +1,28 @@
+# Xcode / Swift / XcodeGen
+*.xcodeproj/
+*.xcworkspace/
+DerivedData/
+.build/
+build/
+*.ipa
+*.xcarchive/
+*.mobileprovision
+*.p12
+*.cer
+*.key
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Secrets / Local overrides
+.env
+*.local
