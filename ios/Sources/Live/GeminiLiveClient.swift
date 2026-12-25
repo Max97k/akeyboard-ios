@@ -353,12 +353,23 @@ public final class GeminiLiveClient: ObservableObject {
     }
 
     private func sendTextFrame(_ text: String, on ws: URLSessionWebSocketTask) {
-        ws.send(.string(text)) { [weak self] error in
-            guard let error else { return }
-            let msg = error.localizedDescription
+        Self.sendTextFrame(text, on: ws) { [weak self] msg in
             Task { @MainActor [weak self] in
                 self?.diagnostics.log(.err, "ws send error: \(msg)")
             }
+        }
+    }
+
+    // Create the URLSessionWebSocketTask completion closure outside @MainActor so Swift 6
+    // does not trap when URLSession invokes it on a background queue.
+    nonisolated private static func sendTextFrame(
+        _ text: String,
+        on ws: URLSessionWebSocketTask,
+        onError: @escaping @Sendable (String) -> Void
+    ) {
+        ws.send(.string(text)) { error in
+            guard let error else { return }
+            onError(error.localizedDescription)
         }
     }
 

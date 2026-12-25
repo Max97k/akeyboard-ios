@@ -31,6 +31,7 @@ private final class AudioTapProcessor: @unchecked Sendable {
     }
 
     func process(buffer: AVAudioPCMBuffer) {
+        guard buffer.frameLength > 0 else { return }
         let ratio = Self.targetSampleRate / max(1, buffer.format.sampleRate)
         let capacity = AVAudioFrameCount(max(64, ceil(Double(buffer.frameLength) * ratio) + 64))
         guard let outBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: capacity) else {
@@ -162,14 +163,17 @@ public final class AudioCaptureManager: ObservableObject {
             throw NSError(domain: "AKeyboard.Audio", code: -1, userInfo: [NSLocalizedDescriptionKey: msg])
         }
 
-        guard let processor = AudioTapProcessor(inputFormat: hwFormat, onChunk: { [weak self] chunk, level in
-            onChunk(chunk, level)
-            Task { @MainActor [weak self] in
-                guard let self, self.isCapturing else { return }
-                self.chunksEmitted += 1
-                self.micLevel = level
+        guard let processor = Self.makeProcessor(
+            inputFormat: hwFormat,
+            onChunk: onChunk,
+            onTelemetry: { [weak self] level in
+                Task { @MainActor [weak self] in
+                    guard let self, self.isCapturing else { return }
+                    self.chunksEmitted += 1
+                    self.micLevel = level
+                }
             }
-        }) else {
+        ) else {
             let msg = "無法建立 AVAudioConverter"
             lastError = msg
             diagnostics.log(.err, msg)
@@ -178,14 +182,35 @@ public final class AudioCaptureManager: ObservableObject {
 
         activeProcessor = processor
         inputNode.removeTap(onBus: 0)
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: hwFormat) { buffer, _ in
-            processor.process(buffer: buffer)
-        }
+        Self.installAudioTap(on: inputNode, format: hwFormat, processor: processor)
 
         engine.prepare()
         try engine.start()
         isCapturing = true
         diagnostics.log(.audio, "capture started hwRate=\(Int(hwFormat.sampleRate))Hz ch=\(hwFormat.channelCount)")
+    }
+
+    // Create tap and processor closures outside @MainActor so Swift 6 does not insert
+    // main-queue assertions that SIGTRAP on CoreAudio's real-time audio thread.
+    nonisolated private static func makeProcessor(
+        inputFormat: AVAudioFormat,
+        onChunk: @escaping @Sendable (Data, Float) -> Void,
+        onTelemetry: @escaping @Sendable (Float) -> Void
+    ) -> AudioTapProcessor? {
+        AudioTapProcessor(inputFormat: inputFormat) { chunk, level in
+            onChunk(chunk, level)
+            onTelemetry(level)
+        }
+    }
+
+    nonisolated private static func installAudioTap(
+        on inputNode: AVAudioInputNode,
+        format: AVAudioFormat,
+        processor: AudioTapProcessor
+    ) {
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            processor.process(buffer: buffer)
+        }
     }
 
     public func stop() {
