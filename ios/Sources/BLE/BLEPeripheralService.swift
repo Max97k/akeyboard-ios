@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import Combine
-import CoreBluetooth
+@preconcurrency import CoreBluetooth
 import Foundation
 
 @MainActor
