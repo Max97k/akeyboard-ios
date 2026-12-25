@@ -1,0 +1,55 @@
+name: AKeyboard
+options:
+  bundleIdPrefix: com.max97k
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    TARGETED_DEVICE_FAMILY: "1"
+targets:
+  AKeyboard:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.max97k.akeyboard.ios
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: AKeyboard
+        NSBluetoothAlwaysUsageDescription: "Used to connect to your Windows PC over encrypted BLE and send dictated text or keys."
+        NSMicrophoneUsageDescription: "Used to capture voice audio for dictation to your Windows PC."
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+  AKeyboardTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: AKeyboard
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+schemes:
+  AKeyboard:
+    build:
+      targets:
+        AKeyboard: all
+        AKeyboardTests: [test]
+    test:
+      targets:
+        - AKeyboardTests

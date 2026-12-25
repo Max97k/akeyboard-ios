@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  bridge:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r bridge/requirements.txt
+      - name: Run bridge unit tests
+        run: python -m unittest discover -s bridge -p "test_*.py" -v
+
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+      - name: Run unit tests on simulator
+        working-directory: ios
+        run: |
+          SIM_ID=$(xcrun simctl list devices available iPhone -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for _,v in sorted(d.items(), reverse=True) for x in v if x.get('isAvailable', True)))")
+          echo "Using simulator: $SIM_ID"
+          xcodebuild test \
+            -project AKeyboard.xcodeproj \
+            -scheme AKeyboard \
+            -destination "id=$SIM_ID" \
+            CODE_SIGNING_ALLOWED=NO
+      - name: Build unsigned Release IPA
+        working-directory: ios
+        run: |
+          xcodebuild build \
+            -project AKeyboard.xcodeproj \
+            -scheme AKeyboard \
+            -sdk iphoneos \
+            -configuration Release \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM=""
+          mkdir -p build/ipa/Payload
+          cp -R build/Build/Products/Release-iphoneos/AKeyboard.app build/ipa/Payload/
+          cd build/ipa && zip -r ../AKeyboard-unsigned.ipa Payload
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: AKeyboard-unsigned-ipa
+          path: ios/build/AKeyboard-unsigned.ipa
+          retention-days: 14
